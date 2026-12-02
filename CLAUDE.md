@@ -1064,39 +1064,149 @@ the moment CellBender finishes, not tested against real data.
 
 6. **`06_qc2.R`** — removes whole clusters heavily enriched for
    DoubletFinder doublets (same `resolution = 2`/`algorithm = 4` Leiden
-   clustering and by-eye judgment call as monoculture's version,
-   `doublet_clusters` starting empty, meant to be filled in after
-   inspecting `clusters_by_doublets.png`), then re-normalizes/PCAs/
-   re-integrates on the filtered set. **Does not also remove any
-   cell-type cluster** the way monoculture's version removes
+   clustering and by-eye judgment call as monoculture's version), then
+   re-normalizes/PCAs/re-integrates on the filtered set. **Does not also
+   remove any cell-type cluster** the way monoculture's version removes
    non-microglial contamination — this arm wants to *keep* both cell
    types, just label them apart (see `07` below), so there's no second
    `non_microglia_clusters`-style list here. `jobs/run_06_qc2.sh` added
    for the batch-runnable back half, same precedent as monoculture's own.
+   **Finished by the user directly on `main`** (commits `ada4894`/
+   `586d1d2`): `doublet_clusters` is now filled in as `c(28, 30, 38, 40)`
+   (eyeballed from `clusters_by_doublets.png`), not the placeholder empty
+   vector this file originally described — tied to that exact clustering,
+   same re-eyeball-if-upstream-changes caveat as monoculture's own
+   `06_qc2.R` cluster lists.
 
 7. **`07_annotation.R`** — **new, monoculture has no counterpart**: the
-   broad microglia-vs-neuron labeling step. Clusters fresh on `06`'s
-   harmony reduction (`resolution = 1`, separate from `06`'s own
-   `qc_cluster`), plots microglia markers (`AIF1`/`CSF1R`, matching
-   monoculture's `06_qc2.R` exactly) and neuron markers (`RBFOX3`/`MAP2`/
-   `TUBB3`/`SYP`/`STMN2` — canonical cortical-neuron markers chosen as a
-   reasonable default, **not confirmed against what the lost pipeline
-   actually used**, since a manual labeling step can't be recovered from
-   `obj@commands`; worth a second look against the real per-cluster
-   expression before trusting the final call). `cluster_labels` starts
-   empty and the script hard-`stop()`s until every cluster has been
-   assigned "Microglia" or "Neuron" by eye — same interactive-script
-   precedent as `02_qc.R`/`06_qc2.R`. `jobs/run_07_annotation.sh` added
-   for the batch-runnable back half.
+   broad cell-type labeling step. Clusters fresh on `06`'s harmony
+   reduction (`resolution = 1`, separate from `06`'s own `qc_cluster`),
+   plots microglia markers (`AIF1`/`CSF1R`, matching monoculture's
+   `06_qc2.R` exactly), neuron markers (`RBFOX3`/`MAP2`/`TUBB3`/`SYP`/
+   `STMN2` — canonical cortical-neuron markers chosen as a reasonable
+   default, **not confirmed against what the lost pipeline actually
+   used**), plus `TOP2A`/`MKI67` (proliferation markers) and
+   `nCount_RNA`/`nFeature_RNA`. **Finished by the user directly on `main`**
+   (commit `077cbcc`) — and the actual resolved labeling turned out to be
+   **three** categories, not the two ("Microglia"/"Neuron") this file
+   originally described: `cell_type` is assigned by a `case_when()` over
+   `annotation_cluster` as `"Microglia"` (clusters `1, 2, 4, 5, 7, 10, 11,
+   13, 15`), `"Neuron"` (clusters `3, 6, 8, 9, 14, 18, 22`), or `"NPC"`
+   (neural precursor cells; clusters `12, 16, 17, 19, 20, 21, 23, 24`) —
+   any cluster not listed in one of these three vectors gets `NA` (no
+   explicit `stop()` guard against this in the actual script, unlike what
+   this file previously described). `jobs/run_07_annotation.sh` added for
+   the batch-runnable back half.
 
-**Not yet run, any of them** — written against the established
-monoculture conventions and the resolved design decisions above, but
-untested: CellBender was still running as of this writing, and every
-stage above depends on its output transitively. Two things to double
-check on first real run: (1) the neuron marker panel in
-`07_annotation.R`, since it's an unconfirmed default; (2) that the SLURM
-resource asks (copied from monoculture's job scripts unchanged) are
-actually adequate for this arm's own cell/gene scale.
+**Not yet run on real data, any of them** — written against the
+established monoculture conventions and the resolved design decisions
+above; the eyeballed `06`/`07` cluster calls above were made by the user
+directly against real output, so CellBender/01-05 have evidently
+completed for this arm, but this file hasn't been told the full `01`-`07`
+run is confirmed end-to-end successful. Two things to double check on
+first full run: (1) the neuron marker panel in `07_annotation.R`, since
+it's an unconfirmed default; (2) that the SLURM resource asks (copied
+from monoculture's job scripts unchanged) are actually adequate for this
+arm's own cell/gene scale.
+
+## Experiment integration arm (`experiment_integration/`) — added Dec 2 2026
+
+A third top-level arm, sibling to `monocultures/` and `cocultures/`
+(same `/projects/b1169/boles/img_scfrp/experiment_integration/` HPC
+location, same `r_scripts/`/`jobs/`/`data/`/`results/`/`logs/` split —
+already covered by the `.gitignore`'s one-level-deep `*/data/*`-style
+patterns, no `.gitignore` change needed). Once both arms had reached a
+finished `06_qc2.R`/`07_annotation.R` state, the user asked to integrate
+them together — same workflow as each arm's own
+`04_norm_pca.R`+`05_integration_harmony.R` (normalize/PCA/Harmony +
+visualization), but on the combined cell set, with a new `experiment`
+column distinguishing Monoculture vs. Coculture cells.
+
+**`r_scripts/01_full_integration.R`** — loads monoculture's
+`06_qc2.R` output (BPCells counts + metadata) and coculture's
+`06_qc2.R` counts + `07_annotation.R` metadata (the latter only adds
+`annotation_cluster`/`cell_type` on top of `06_qc2.R`'s own columns, so
+counts/data/harmony are unaffected and still sourced from `06_qc2.R`).
+
+Two real design forks here, asked about rather than guessed (per this
+file's own standing "ask before guessing on consequential/ambiguous
+decisions" convention):
+- **Coculture is restricted to `cell_type == "Microglia"` only** —
+  Neuron/NPC cells are dropped from this joint object entirely.
+  Monoculture is microglia-only by design, so this keeps the comparison
+  an apples-to-apples microglia-vs-microglia one across experimental
+  context (alone vs. co-cultured with neurons) — the rejected
+  alternative (keep all three coculture cell types) would have made
+  `genotype` ambiguous for non-microglia cells (`neuron_genotype` vs.
+  `microglia_genotype`) and would likely have let cell-type identity
+  dominate the Harmony/UMAP structure over the experiment/genotype signal
+  this analysis actually wants to compare.
+- **Harmony integration splits by each cell's full sample identity,
+  scoped per experiment** (a new `integration_sample` column,
+  `paste0(experiment, "_", sample)`) — **not** by the coarse 2-level
+  `experiment` variable itself. Matches the finest-granularity choice
+  each arm's own `05_integration_harmony.R` already made for itself, and
+  deliberately avoids asking Harmony to integrate away the very
+  monoculture-vs-coculture difference this analysis exists to visualize
+  (that would happen if `experiment` itself were the split-by variable).
+
+Harmonized/new metadata columns for the joint object: `experiment`
+(`"Monoculture"`/`"Coculture"`); `genotype` (harmonized — monoculture's
+own `genotype` for its cells, coculture's `microglia_genotype` for its
+cells, same 5-level `KOLF`/`GALC`/`GBA`/`GRN`/`LRRK2` vocabulary in both,
+never `"CN"` post-filter); `cell_type` (set to `"Microglia"` uniformly
+for *both* arms — monoculture has no `cell_type` column of its own since
+it's microglia-only by design rather than by eyeballed annotation, this
+just makes that explicit); `integration_sample` (see above). Every other
+column (`treatment`, `batch`, `condition`, `pool_dir`,
+`neuron_genotype`/`microglia_genotype`, `qc_cluster`,
+`annotation_cluster`, `DF.unadj`/`DF.adj`, `date`) carries over as-is
+from whichever arm has it, `NA` for the arm that doesn't — **`batch` and
+`condition` are NOT jointly comparable** (they mean different things in
+each arm, see the metadata-schema tables below) and aren't plotted in
+this script; `treatment` is genuinely `NA` for every coculture cell (no
+treatment axis in that arm at all), not missing data. Every factor column
+from both arms' metadata is coerced to character before
+`Merge_Seurat_List()` (and only `experiment`/`genotype`/`cell_type` are
+re-factored afterward), so that same-named-but-different-level-set
+columns (`batch`, `condition`, `qc_cluster`, ...) don't hit a factor-level
+mismatch on merge.
+
+Mechanically: builds one `Seurat` object per arm from raw BPCells counts
++ metadata (no normalized data/harmony carried over from either arm —
+both are re-derived fresh on the combined cell set, same reasoning
+`06_qc2.R` uses for not reusing a pre-filter gene-selection basis), an
+explicit `setequal()` hard `stop()` check that both arms' gene sets
+actually match (expected, since both use the same probe-set panel, but
+checked rather than assumed), then the same
+`Merge_Seurat_List()`+`JoinLayers()` pattern both arms' own
+`01_obj_creation.R` scripts use to combine many per-sample BPCells-backed
+objects (`add.cell.ids = c("Monoculture", "Coculture")`, though barcode
+collisions between arms were already extremely unlikely given each arm's
+own distinct sample-naming vocabulary). From there, standard
+`NormalizeData()`/`FindVariableFeatures()`/`ScaleData()`/
+`RunPCA(npcs = 50)`, a pre-integration UMAP (off `pca`, named
+`raw_umap`) and post-integration UMAP (off the new `harmony` reduction,
+`dims = 1:10` throughout, matching every other stage in this codebase),
+each colored by `experiment`/`genotype` (not `treatment`/`batch`, which
+don't apply/aren't comparable jointly) — plus one extra plot,
+`harmony_umap_split_by_experiment.png`, faceting the post-integration
+UMAP by `experiment` and coloring by `genotype`, as a by-eye check of
+whether microglia from the two experiments actually land in the same
+transcriptional space once integrated. Saves BPCells counts/data +
+metadata/harmony/harmony_umap/variable_features to
+`data/01_full_integration/`, same pattern as every other stage.
+
+**`jobs/run_01_full_integration.sh`** — `b1169`/`b1169`, `150G`/
+`16:00:00` (scaled up from monoculture's own `run_05_integration_harmony.sh`
+at `96G`/`12:00:00`, since the combined cell set is monoculture's whole
+cohort plus coculture's microglia-only subset — not derived from any
+actual memory profiling of the combined object, since this session has
+no HPC access to run it).
+
+**Not yet run** — written and committed, but this session has no HPC
+access to execute it. Depends on both arms' `06_qc2.R` (and coculture's
+`07_annotation.R`) having actually completed on the HPC first.
 
 ## Metadata schema, stage by stage
 
@@ -1155,7 +1265,7 @@ concept at all.
 | `DF.unadj`, `DF.adj` | `03` (per-capture), attached to the whole-cohort object in `04` | factor/character, `"Singlet"`/`"Doublet"` | DoubletFinder's doublet call per cell — **new for this arm**, not present in the lost reference object at all. |
 | `qc_cluster` | `06` | integer, `resolution = 2` Leiden cluster id, specific to `06`'s own clustering | Basis for `06`'s manual doublet-cluster removal only — not a stable/reusable clustering, and (unlike monoculture's same-named column) never also used to remove a cell-type cluster. |
 | `annotation_cluster` | `07` | integer, `resolution = 1` Leiden cluster id, specific to `07`'s own clustering | Basis for `07`'s manual microglia/neuron labeling — a separate, coarser clustering from `06`'s `qc_cluster`, not reused from it. |
-| `cell_type` | `07` | factor, `"Microglia"`/`"Neuron"` (by eye, from `annotation_cluster`) | This arm's defining broad cell-type split — monoculture has no equivalent column, since it's microglia-only by design. |
+| `cell_type` | `07` | character, `"Microglia"`/`"Neuron"`/`"NPC"` (by eye, from `annotation_cluster`; `NA` for any cluster not covered) | This arm's defining broad cell-type split — monoculture has no equivalent column, since it's microglia-only by design. |
 
 ## Conventions established in this codebase
 
@@ -1430,17 +1540,31 @@ concept at all.
   JSB134-2/` directories must be manually cleared first. Whatever
   CellBender has produced for those two pools against the stale output
   will also need to be regenerated afterward.
-- The full coculture rebuild (`cocultures/r_scripts/01_obj_creation.R`
-  through `07_annotation.R`, plus their `jobs/*.sh` counterparts) is
-  **written but not yet run on the HPC** — CellBender was still running
-  as of this writing, and everything downstream depends on its output.
-  See the dedicated "Coculture arm pipeline, as built" section above for
-  what each stage does. Two things flagged there to double-check on
-  first real run: `07_annotation.R`'s neuron marker panel
-  (`RBFOX3`/`MAP2`/`TUBB3`/`SYP`/`STMN2`) is an unconfirmed default, not
-  verified against whatever the lost pipeline actually used; and the
-  SLURM resource asks in `jobs/*.sh` were copied from monoculture's job
-  scripts unchanged, not tuned for this arm's own scale.
+- The coculture rebuild (`cocultures/r_scripts/01_obj_creation.R` through
+  `07_annotation.R`, plus their `jobs/*.sh` counterparts) has had its
+  `06_qc2.R`/`07_annotation.R` eyeballed-cluster decisions filled in by
+  the user directly on `main` (doublet clusters `c(28, 30, 38, 40)`;
+  `cell_type` resolved to three categories, Microglia/Neuron/NPC, not two
+  — see the dedicated "Coculture arm pipeline, as built" section above
+  for the exact cluster mappings), implying `01`-`07` have run against
+  real data, but this file hasn't been told the full run is confirmed
+  end-to-end successful. Two things flagged there to double-check:
+  `07_annotation.R`'s neuron marker panel (`RBFOX3`/`MAP2`/`TUBB3`/`SYP`/
+  `STMN2`) is an unconfirmed default, not verified against whatever the
+  lost pipeline actually used; and the SLURM resource asks in `jobs/*.sh`
+  were copied from monoculture's job scripts unchanged, not tuned for
+  this arm's own scale.
+- **`experiment_integration/r_scripts/01_full_integration.R`** (new,
+  added Dec 2 2026) — **written but not yet run**, since it depends on
+  both arms' `06_qc2.R`/`07_annotation.R` output actually existing on the
+  HPC (see the dedicated section below). First things to check on first
+  run: that the gene-set `setequal()` check passes (both arms are
+  supposed to share one probe-set panel, but this has never actually been
+  verified against real on-disk BPCells matrices from both arms at once);
+  and that the `150G`/`16:00:00` job resources are adequate for the
+  combined cell count (scaled up from monoculture's own
+  `05_integration_harmony.R` at `96G`/`12:00:00`, but not derived from any
+  actual combined-object memory profiling).
 - ~~Root-level `jobs/` duplicates several `.sh` job scripts~~ — resolved by
   the `r_scripts/`/`jobs/`/`data/`/`results/` reorg (see the directory-
   structure section near the top and the note at the end of the
