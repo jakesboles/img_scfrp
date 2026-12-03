@@ -44,23 +44,29 @@
 #     coculture's own (already-filtered) cell_type column.
 #   - `integration_sample`: new, `paste0(experiment, "_", sample)` -- the
 #     Harmony split-by variable (see above).
+#   - `batch_label`: new, `paste0(experiment, " ", batch)`. Both arms'
+#     own `batch` reuses the exact same label strings ("Batch 1",
+#     "Batch 2", ...) for genuinely different things (monoculture's is a
+#     4-level sequencing batch, coculture's a 3-level genotype-pair-
+#     replicate number -- see CLAUDE.md's metadata-schema tables), so
+#     plotting raw `batch` jointly would silently collide the two arms'
+#     "Batch 1" under one color/legend entry. Prefixing with `experiment`
+#     (confirmed with the user as the one extra UMAP panel wanted here,
+#     out of batch/treatment/condition/neuron_genotype) keeps all 7
+#     resulting levels (4 monoculture + 3 coculture) genuinely distinct.
 #   - Every other column (`treatment`, `batch`, `condition`, `pool_dir`,
 #     `neuron_genotype`/`microglia_genotype`, `qc_cluster`,
 #     `annotation_cluster`, `DF.unadj`/`DF.adj`, `date`) carries over
-#     as-is from whichever arm has it, NA for the arm that doesn't.
-#     IMPORTANT: `batch` and `condition` mean different things in each arm
-#     (see CLAUDE.md's metadata-schema tables -- monoculture's `batch` is
-#     a 4-level sequencing batch, coculture's is a 3-level genotype-pair-
-#     replicate number; `condition` is genotype x treatment in one arm,
-#     neuron_genotype x microglia_genotype in the other) and are NOT
-#     jointly comparable -- kept for within-experiment reference only,
-#     not plotted below. `treatment` is genuinely NA for every coculture
-#     cell (no treatment axis in that arm at all), not missing data. Every
-#     factor column from both arms' metadata is coerced to character
-#     before merging (and only `experiment`/`genotype`/`cell_type` are
-#     re-factored afterward) so that same-named-but-different-level-set
-#     columns (`batch`, `condition`, `qc_cluster`, ...) don't hit a
-#     factor-level mismatch when the two objects' metadata is combined.
+#     as-is from whichever arm has it, NA for the arm that doesn't, and is
+#     NOT plotted below (not asked for, and `condition` has the same
+#     cross-arm label-collision risk `batch` did). `treatment` is
+#     genuinely NA for every coculture cell (no treatment axis in that
+#     arm at all), not missing data. Every factor column from both arms'
+#     metadata is coerced to character before merging (and only
+#     `experiment`/`genotype`/`cell_type` are re-factored afterward) so
+#     that same-named-but-different-level-set columns (`batch`,
+#     `condition`, `qc_cluster`, ...) don't hit a factor-level mismatch
+#     when the two objects' metadata is combined.
 #
 # Loads raw counts (not already-normalized data/harmony) from each arm and
 # rebuilds normalization/PCA/Harmony fresh on the combined cell set, same
@@ -191,6 +197,16 @@ obj$genotype <- factor(obj$genotype, levels = c("KOLF", "GALC", "GBA", "GRN", "L
 obj$cell_type <- factor(obj$cell_type, levels = "Microglia")
 obj$integration_sample <- paste0(obj$experiment, "_", obj$sample)
 
+# `batch` means something different in each arm (mono: 4-level sequencing
+# batch; coculture: 3-level genotype-pair-replicate number -- see
+# CLAUDE.md's metadata-schema tables) but both arms happen to reuse the
+# exact same label strings ("Batch 1", "Batch 2", ...), so plotting the
+# raw `batch` column jointly would silently collide mono's "Batch 1" with
+# coculture's "Batch 1" under one color/legend entry. `batch_label`
+# prefixes every value with its experiment so the two arms' batches are
+# never conflated, without needing to facet the plot to keep them apart.
+obj$batch_label <- paste0(obj$experiment, " ", obj$batch)
+
 # Normalize, scale, run PCA --------------------------------------------------
 
 message2("Normalizing data")
@@ -208,12 +224,15 @@ obj <- RunPCA(obj, npcs = 50)
 # Plot helper, reused for the pre- and post-integration UMAPs ----------------
 
 # Same genotype palette as both arms' own plots, for visual consistency.
-# No treatment/batch/condition panel here -- treatment doesn't apply to
-# coculture cells, and batch/condition aren't jointly comparable (see
-# header comment) -- so `experiment` and `genotype` are the two plotted
-# variables.
+# No treatment/condition panel here -- treatment doesn't apply to
+# coculture cells, and condition isn't jointly comparable (see header
+# comment) -- so `experiment`/`genotype`/`batch_label` are the three
+# plotted variables (confirmed with the user: of batch/treatment/
+# condition/neuron_genotype, only batch was asked for here).
 genotype_pal <- c("red", "yellow", "green", "blue", "purple")
 experiment_pal <- c(Monoculture = "#1B9E77", Coculture = "#D95F02")
+batch_pal <- DiscretePalette_scCustomize(num_colors = n_distinct(obj$batch_label),
+                                         palette = "varibow")
 
 make_umaps <- function(reduction, type){
 
@@ -235,13 +254,22 @@ make_umaps <- function(reduction, type){
           axis.title = element_text(size = 10),
           legend.justification = "left")
 
-  p <- p1 + p2 +
+  p3 <- DimPlot_scCustom(obj,
+                         reduction = reduction,
+                         group.by = "batch_label",
+                         colors_use = batch_pal,
+                         raster = F) +
+    theme(axis.text = element_text(size = 8),
+          axis.title = element_text(size = 10),
+          legend.justification = "left")
+
+  p <- p1 + p2 + p3 +
     plot_layout(ncol = 2)
 
   ggsave(p,
          filename = paste0(results_dir, type, "_umaps.png"),
          units = "in", dpi = 600,
-         height = 5,
+         height = 8,
          width = 10)
 }
 
