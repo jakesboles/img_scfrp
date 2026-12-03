@@ -1157,20 +1157,32 @@ cells, same 5-level `KOLF`/`GALC`/`GBA`/`GRN`/`LRRK2` vocabulary in both,
 never `"CN"` post-filter); `cell_type` (set to `"Microglia"` uniformly
 for *both* arms — monoculture has no `cell_type` column of its own since
 it's microglia-only by design rather than by eyeballed annotation, this
-just makes that explicit); `integration_sample` (see above). Every other
-column (`treatment`, `batch`, `condition`, `pool_dir`,
+just makes that explicit); `integration_sample` (see above); `batch_label`
+(new, `paste0(experiment, " ", batch)` — see below). Every other column
+(`treatment`, `batch`, `condition`, `pool_dir`,
 `neuron_genotype`/`microglia_genotype`, `qc_cluster`,
 `annotation_cluster`, `DF.unadj`/`DF.adj`, `date`) carries over as-is
-from whichever arm has it, `NA` for the arm that doesn't — **`batch` and
-`condition` are NOT jointly comparable** (they mean different things in
-each arm, see the metadata-schema tables below) and aren't plotted in
-this script; `treatment` is genuinely `NA` for every coculture cell (no
-treatment axis in that arm at all), not missing data. Every factor column
-from both arms' metadata is coerced to character before
-`Merge_Seurat_List()` (and only `experiment`/`genotype`/`cell_type` are
-re-factored afterward), so that same-named-but-different-level-set
-columns (`batch`, `condition`, `qc_cluster`, ...) don't hit a factor-level
-mismatch on merge.
+from whichever arm has it, `NA` for the arm that doesn't, and isn't
+plotted in this script (not asked for — see below — and `condition` has
+the same cross-arm label-collision risk `batch` did); `treatment` is
+genuinely `NA` for every coculture cell (no treatment axis in that arm at
+all), not missing data. Every factor column from both arms' metadata is
+coerced to character before `Merge_Seurat_List()` (and only
+`experiment`/`genotype`/`cell_type` are re-factored afterward), so that
+same-named-but-different-level-set columns (`batch`, `condition`,
+`qc_cluster`, ...) don't hit a factor-level mismatch on merge.
+
+**`batch_label`, added after an `AskUserQuestion` about which extra UMAP
+panels to reproduce from each arm's own `05_integration_harmony.R`/
+`06_qc2.R`** (the only one the user picked, out of batch/treatment/
+condition/neuron_genotype): both arms' `batch` column reuses the *exact
+same* label strings (`"Batch 1"`, `"Batch 2"`, ...) for genuinely
+different things (see the metadata-schema tables below), so plotting raw
+`batch` jointly would have silently collided monoculture's `"Batch 1"`
+with coculture's `"Batch 1"` under one color/legend entry.
+`batch_label <- paste0(experiment, " ", batch)` disambiguates every
+value (7 resulting levels: 4 monoculture + 3 coculture) without needing
+to facet the plot to keep the two arms apart.
 
 Mechanically: builds one `Seurat` object per arm from raw BPCells counts
 + metadata (no normalized data/harmony carried over from either arm —
@@ -1188,13 +1200,12 @@ own distinct sample-naming vocabulary). From there, standard
 `RunPCA(npcs = 50)`, a pre-integration UMAP (off `pca`, named
 `raw_umap`) and post-integration UMAP (off the new `harmony` reduction,
 `dims = 1:10` throughout, matching every other stage in this codebase),
-each colored by `experiment`/`genotype` (not `treatment`/`batch`, which
-don't apply/aren't comparable jointly) — plus one extra plot,
-`harmony_umap_split_by_experiment.png`, faceting the post-integration
-UMAP by `experiment` and coloring by `genotype`, as a by-eye check of
-whether microglia from the two experiments actually land in the same
-transcriptional space once integrated. Saves BPCells counts/data +
-metadata/harmony/harmony_umap/variable_features to
+each a 3-panel grid colored by `experiment`/`genotype`/`batch_label` —
+plus one extra plot, `harmony_umap_split_by_experiment.png`, faceting the
+post-integration UMAP by `experiment` and coloring by `genotype`, as a
+by-eye check of whether microglia from the two experiments actually land
+in the same transcriptional space once integrated. Saves BPCells
+counts/data + metadata/harmony/harmony_umap/variable_features to
 `data/01_full_integration/`, same pattern as every other stage.
 
 **`jobs/run_01_full_integration.sh`** — `b1169`/`b1169`, `150G`/
